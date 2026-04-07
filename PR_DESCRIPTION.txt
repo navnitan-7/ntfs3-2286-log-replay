@@ -1,0 +1,22 @@
+Title: fs/ntfs3: log_replay: use single norm_file_page call with PAGE_SIZE guard
+
+Problem
+  Sequential norm_file_page(PAGE_SIZE, &l_size, true) then (... false) applies
+  the second normalization to an already-adjusted l_size, diverging from upstream
+  NTFS3 log replay sizing (one call with allow_default chosen via PAGE_SIZE).
+
+Fix
+  Use the same #if guard as torvalds/linux fs/ntfs3/fslog.c: allow default log
+  page size only when PAGE_SIZE is in [DefaultLogPageSize, 2 * DefaultLogPageSize].
+
+Evidence
+  cpp_4/2286.json clone pair; patch 2286-log_replay-norm_file_page.patch;
+  practice apply: patch -p1 < 2286-log_replay-norm_file_page.patch
+
+Note
+  A PR against torvalds/linux may be unnecessary if mainline already contains
+  this logic; target a downstream tree that still carries the double-call bug.
+  Json commit_url f26967b9 is a different fix (restart_info memset).
+
+AGENTS.md
+  Runtime mount/replay verification still required before a kernel.org-style PR.

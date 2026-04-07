@@ -1,0 +1,45 @@
+From: Assessment patch for cpp_4/2286.json (clone vs upstream NTFS3 log_replay)
+Subject: [PATCH] ntfs3: log_replay: call norm_file_page once with correct default policy
+
+Calling norm_file_page() twice in sequence applies the second normalization to an
+already-adjusted l_size from the first call, which breaks LogFile size/page
+alignment relative to a single norm_file_page(PAGE_SIZE, &l_size, allow_default)
+invocation.
+
+Match torvalds/linux fs/ntfs3/fslog.c behavior: one call, with allow_default
+true only when PAGE_SIZE is in [DefaultLogPageSize, DefaultLogPageSize * 2].
+
+Note: cpp_4/2286.json's embedded commit_url (f26967b9...) documents a different
+fix (restart_info memset / invalid kfree); use this patch for the norm_file_page
+divergence shown in that JSON pair.
+
+Practice fixture: fs/ntfs3/fslog.c in this repo matches the hunk at @@ -28,....
+For torvalds/linux, search for the duplicate norm_file_page(PAGE_SIZE lines and
+adjust the hunk offset (often ~3786 in full fslog.c).
+
+---
+ fs/ntfs3/fslog.c | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/fs/ntfs3/fslog.c b/fs/ntfs3/fslog.c
+--- a/fs/ntfs3/fslog.c
++++ b/fs/ntfs3/fslog.c
+@@ -28,10 +28,13 @@ int log_replay(struct ntfs_inode *ni, bool *initialized)
+     u64 t64;
+     u16 t16;
+     u32 t32;
+ 
+-    page_size = norm_file_page(PAGE_SIZE, &l_size, true);
+-
+-    page_size = norm_file_page(PAGE_SIZE, &l_size, false);
++    /* Get the size of page. NOTE: To replay we can use default page. */
++#if PAGE_SIZE >= DefaultLogPageSize && PAGE_SIZE <= DefaultLogPageSize * 2
++    page_size = norm_file_page(PAGE_SIZE, &l_size, true);
++#else
++    page_size = norm_file_page(PAGE_SIZE, &l_size, false);
++#endif
+ 
+     if (!page_size)
+         return -EINVAL;
+-- 
+2.43.0
