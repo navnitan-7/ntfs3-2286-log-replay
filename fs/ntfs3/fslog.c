@@ -25,9 +25,12 @@ int log_replay(struct ntfs_inode *ni, bool *initialized)
     u16 t16;
     u32 t32;
 
+    /* Get the size of page. NOTE: To replay we can use default page. */
+#if PAGE_SIZE >= DefaultLogPageSize && PAGE_SIZE <= DefaultLogPageSize * 2
     page_size = norm_file_page(PAGE_SIZE, &l_size, true);
-
+#else
     page_size = norm_file_page(PAGE_SIZE, &l_size, false);
+#endif
 
     if (!page_size)
         return -EINVAL;
