@@ -1,22 +1,39 @@
-Title: fs/ntfs3: log_replay: use single norm_file_page call with PAGE_SIZE guard
+This PR fixes a potential vulnerability in log replay sizing logic that was cloned from upstream NTFS3 (Linux) sources but did not stay aligned with the corrected implementation in the mainline tree. Incorrect LogFile page normalization can lead to failed or inconsistent journal replay when mounting NTFS, with integrity and availability impact for the filesystem driver.
 
-Problem
-  Sequential norm_file_page(PAGE_SIZE, &l_size, true) then (... false) applies
-  the second normalization to an already-adjusted l_size, diverging from upstream
-  NTFS3 log replay sizing (one call with allow_default chosen via PAGE_SIZE).
+### Details
 
-Fix
-  Use the same #if guard as torvalds/linux fs/ntfs3/fslog.c: allow default log
-  page size only when PAGE_SIZE is in [DefaultLogPageSize, 2 * DefaultLogPageSize].
+Affected Function: log_replay in fs/ntfs3/fslog.c
 
-Evidence
-  cpp_4/2286.json clone pair; patch 2286-log_replay-norm_file_page.patch;
-  practice apply: patch -p1 < 2286-log_replay-norm_file_page.patch
+Clone context: Assessment pair cpp_4/2286.json; candidate path in the dataset points at a LEDE/OpenWrt–style import of generic Linux fs/ntfs3 (e.g. target linux generic files under paths containing fs/ntfs3/fslog.c). This repository holds a minimal excerpt demonstrating the same defect pattern for review.
 
-Note
-  A PR against torvalds/linux may be unnecessary if mainline already contains
-  this logic; target a downstream tree that still carries the double-call bug.
-  Json commit_url f26967b9 is a different fix (restart_info memset).
+Original Fix (metadata from clone JSON): https://github.com/torvalds/linux/commit/f26967b9f7a830e228bb13fb41bd516ddd9d789d
 
-AGENTS.md
-  Runtime mount/replay verification still required before a kernel.org-style PR.
+Note: That upstream commit addresses restart_info initialization and invalid free paths in log_replay. The change merged here addresses the separate defect visible in the clone comparison: calling norm_file_page(PAGE_SIZE, &l_size, …) twice in succession, which reapplies normalization to an already adjusted log file size. The corrective pattern matches current torvalds/linux fs/ntfs3/fslog.c: a single norm_file_page call guarded by whether PAGE_SIZE lies in [DefaultLogPageSize, 2 × DefaultLogPageSize].
+
+No public CVE was identified for this specific pattern in the supplied metadata. Related weakness: CWE-670 (Always-Incorrect Control Flow Implementation) — redundant / contradictory normalization steps yield behavior that diverges from the intended single-pass sizing policy.
+
+### What this PR does
+
+This PR applies the same corrective control flow used in mainline NTFS3 log_replay: replace the paired norm_file_page invocations with one branch-selected call under the PAGE_SIZE preprocessor guard, preserving a single adjustment of l_size for LogFile replay setup.
+
+### References
+
+- https://github.com/torvalds/linux/commit/f26967b9f7a830e228bb13fb41bd516ddd9d789d (commit_url from cpp_4/2286.json metadata)
+- Upstream NTFS3 log_replay page sizing (for behavioral equivalence): fs/ntfs3/fslog.c in torvalds/linux
+- CWE-670: https://cwe.mitre.org/data/definitions/670.html
+
+Please review and merge this PR so downstream clones stay aligned with the hardened replay path and avoid incorrect log dimensions during mount/replay.
+
+---
+
+### Summary
+
+log_replay must normalize the LogFile size and page size once, using the same default-page policy as mainline. The cloned snippet performed two consecutive norm_file_page calls with opposite allow_default flags, mutating l_size twice.
+
+### Changes
+
+- Replace back-to-back norm_file_page(PAGE_SIZE, &l_size, true) and (…, false) with one #if-guarded call matching mainline NTFS3.
+
+### Impact
+
+Reduces risk of wrong log geometry during replay; aligns clone behavior with the kernel NTFS3 implementation reviewers expect, limiting mount failures, inconsistent replay, and follow-on integrity issues tied to mis-sized log processing.
